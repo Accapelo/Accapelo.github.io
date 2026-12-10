@@ -854,6 +854,26 @@
             color: var(--ink);
             margin-bottom: 6px;
         }
+        .section-link-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            margin-left: 10px;
+            padding: 0;
+            border: none;
+            background: none;
+            color: var(--ink-muted);
+            opacity: 0.4;
+            cursor: pointer;
+            vertical-align: middle;
+            transition: opacity 0.2s, color 0.2s;
+        }
+        .section-link-btn svg { width: 13px; height: 13px; }
+        .section-link-btn:hover,
+        .section-link-btn:focus-visible { opacity: 1; color: var(--gold); }
+        .section-link-btn.copied { opacity: 1; color: var(--gold); }
         .info-year {
             font-size: 0.78rem;
             color: var(--ink-muted);
@@ -1571,14 +1591,12 @@
                         <h2 class="info-title">Multi-camera photogrammetry scan</h2>
                         <p class="info-year">2019 &middot; Three.js / Blender / Google Face landmark detection &middot; Interactive</p>
                         <div class="info-rule"></div>
-                        <p class="info-desc">While I was doing an internship in Shanghai during my last year of university the company had a multi-camera photogrammetry rig with 100+ cameras that they allowed me and another friend to scan our faces in (since we were shaved and hair does not work well with this technique). They mostly wanted assets for potential game characters in the future but were nice enough to give us the files as well for free use. While the original 3D model display every pore and imperfection on my face in crazy detail it is also above 1GB+ in size which makes it not too great for web viewing. I've managed to compress in to &lt;10mb while still maintaining most of its details and structure to display it here. It's also pretty fun to have your 23 year old self immortalized like this in computer form.</p>
+                        <p class="info-desc">While I was doing an internship in Shanghai during my last year of university the company had a multi-camera photogrammetry rig with 100+ cameras that they allowed me and another friend to scan our faces in (since we were shaved and hair does not work well with this technique). They mostly wanted assets for potential game characters in the future but were nice enough to give us the files as well for free use. While the original 3D model display every pore and imperfection on my face in crazy detail it is also above 1GB+ in size which makes it not too great for web viewing. I've managed to compress it to &lt;2MB while still maintaining most of its details and structure to display it here. It's also pretty fun to have your 23 year old self immortalized like this in computer form. I rigged the face and added eyes and teeth using Claude with the Blender MCP.</p>
                         <button class="cam-toggle" id="face-cam-btn" disabled>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><rect x="3" y="3" width="18" height="13" rx="3"/><circle cx="12" cy="9.5" r="3.5"/><path d="M12 16v3M8 19h8"/></svg>
                             <span id="face-cam-dot"></span>
                             <span id="face-cam-label">Control model using webcam</span>
                         </button>
-
-                        <p style="margin-top:12px;font-size:0.65rem;color:var(--ink-muted);font-style:italic;opacity:0.7;">* Since I am not a professional animator the face tracking animations of my face scan are very bare-boned.</p>
                     </div>
                 </div>
             </div>
@@ -2252,6 +2270,71 @@ wrappers.forEach((_, i) => {
 const dotEls = Array.from(dotsEl.querySelectorAll('.dot'));
 
 // ─────────────────────────────────────────────
+// DEEP LINKS — jump to a section from the URL hash
+//   e.g.  /#face-rig
+// ─────────────────────────────────────────────
+(function () {
+    const SECTIONS = {
+        'about':               () => document.querySelector('.artist-intro-wrapper'),
+        'the-eye':             () => wrappers[0],
+        'be-not-afraid':       () => wrappers[1],
+        'all-seeing-eye':      () => wrappers[2],
+        'face-rig':            () => wrappers[3],
+        'face-off':            () => wrappers[4],
+    };
+
+    // Tiny "copy link" button next to each room's title
+    const LINK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+    const CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+    Object.keys(SECTIONS).forEach(key => {
+        if (key === 'about') return;
+        const title = SECTIONS[key]()?.querySelector('.info-col .info-title');
+        if (!title) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'section-link-btn';
+        btn.title = 'Copy link to this section';
+        btn.setAttribute('aria-label', 'Copy link to this section');
+        btn.innerHTML = LINK_ICON;
+        btn.addEventListener('click', async () => {
+            const url = location.origin + location.pathname + '#' + key;
+            try { await navigator.clipboard.writeText(url); }
+            catch { history.replaceState(null, '', '#' + key); }
+            btn.innerHTML = CHECK_ICON;
+            btn.classList.add('copied');
+            btn.title = 'Link copied';
+            clearTimeout(btn._t);
+            btn._t = setTimeout(() => {
+                btn.innerHTML = LINK_ICON;
+                btn.classList.remove('copied');
+                btn.title = 'Copy link to this section';
+            }, 1600);
+        });
+        title.appendChild(btn);
+    });
+
+    function requestedSection() {
+        return decodeURIComponent(location.hash.slice(1)).trim().toLowerCase();
+    }
+
+    function jump(behavior) {
+        const key = requestedSection();
+        const target = SECTIONS[key] && SECTIONS[key]();
+        if (!target) return false;
+        target.scrollIntoView({ behavior: behavior || 'auto', block: 'start' });
+        return true;
+    }
+
+    if (requestedSection() in SECTIONS) {
+        if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+        jump();
+        // Re-align once images, fonts and canvases have settled the layout
+        window.addEventListener('load', () => { jump(); setTimeout(jump, 400); });
+    }
+    window.addEventListener('hashchange', () => jump('smooth'));
+}());
+
+// ─────────────────────────────────────────────
 // SCROLL ANIMATION
 // ─────────────────────────────────────────────
 const infoCols = wrappers.map((_, i) => document.getElementById('panel-' + i));
@@ -2733,7 +2816,9 @@ renderer.toneMappingExposure = 1.1;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0d0d0d);
 
-const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100000);
+// near/far sized to the scene (model is ~200 units, viewed from ~400): a tiny near plane destroys depth
+// precision and makes eyelids / eyeballs z-fight (flicker)
+const camera = new THREE.PerspectiveCamera(40, 1, 5, 20000);
 
 scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 const key = new THREE.DirectionalLight(0xffe8d0, 1.4);
@@ -2751,7 +2836,7 @@ controls.enableDamping   = true;
 controls.dampingFactor   = 0.06;
 controls.autoRotate      = true;
 controls.autoRotateSpeed = 0.5;
-controls.minDistance     = 0.5;
+controls.minDistance     = 120;
 controls.maxDistance     = 5000;
 controls.enabled         = false;
 
@@ -2774,22 +2859,21 @@ loader.setMeshoptDecoder(MeshoptDecoder);
 let pivot = null;
 
 loader.load(
-    'TV3-web-new.glb',
+    'face_web.glb',
     (gltf) => {
         const obj    = gltf.scene;
+        setupFaceRig(obj);
         const size   = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
         const maxDim = Math.max(size.x, size.y, size.z);
         const scale  = 200 / maxDim;
         obj.scale.setScalar(scale);
-        obj.rotation.x = Math.PI / 2;
-        obj.rotation.y = Math.PI;
         obj.updateMatrixWorld(true);
         const center = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3());
         obj.position.sub(center);
         pivot = new THREE.Group();
         pivot.add(obj);
         scene.add(pivot);
-        camera.position.set(0, 0, 2000 / scale);
+        camera.position.set(0, 0, 420);   // model is normalised to 200 units above
         controls.target.set(0, 0, 0);
         controls.update();
         controls.saveState();
@@ -2800,6 +2884,86 @@ loader.load(
     (xhr) => { if (xhr.total) barEl.style.width = Math.round(xhr.loaded / xhr.total * 100) + '%'; },
     (err) => { console.error('GLB load error:', err); }
 );
+
+// ── Face rig helpers (draw order, smoothing, eye gaze) ───────────────────────
+const BEHIND = ['Eye_web', 'Mouth_web', 'Teeth', 'LidInner', 'Gums'];
+const faceRig = { meshes: [], eyes: {}, eyeRest: {} };
+function setupFaceRig(root) {
+    root.traverse(o => {
+        if (o.isMesh) {
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of mats) if (BEHIND.includes(m.name)) {
+                // draw eyes / mouth interior slightly behind the skin -> no z-fighting at the lids
+                m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 4;
+            }
+            if (o.morphTargetDictionary) faceRig.meshes.push(o);
+        }
+        if (o.name === 'Eye_L' || o.name === 'Eye_R') {
+            const k = o.name.slice(-1);
+            faceRig.eyes[k] = o; faceRig.eyeRest[k] = o.quaternion.clone();
+        }
+    });
+}
+
+// One Euro filter (Casiez et al.): heavy smoothing when still, fast response when moving
+class OneEuro {
+    constructor(minCutoff, beta, dCutoff = 1.0) { this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff; this.x = null; this.dx = 0; this.t = null; }
+    static alpha(cutoff, dt) { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
+    filter(x, t) {
+        if (this.x === null) { this.x = x; this.t = t; return x; }
+        const dt = Math.max((t - this.t) / 1000, 1e-3); this.t = t;
+        const dx = (x - this.x) / dt;
+        this.dx += OneEuro.alpha(this.dCutoff, dt) * (dx - this.dx);
+        const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+        this.x += OneEuro.alpha(cutoff, dt) * (x - this.x);
+        return this.x;
+    }
+}
+function filterParams(name) {
+    if (name.startsWith('eyeBlink'))  return [1.8, 6.0];   // keep blinks snappy
+    if (name.startsWith('eyeLook'))   return [0.5, 0.8];   // gaze is the noisiest channel
+    if (name.startsWith('eye'))       return [0.8, 1.5];   // squint / wide
+    if (name.startsWith('brow'))      return [1.0, 2.0];
+    return [1.5, 3.0];                                     // mouth, jaw, cheeks
+}
+// channels whose neutral value from MediaPipe is noticeably above zero get a per-user baseline
+const CALIBRATE = /^(eye|brow|mouthClose|mouthPress|mouthShrug|mouthRoll|cheekSquint|noseSneer)/;
+const CALIB_FRAMES = 45;
+const bsState = { filters: {}, base: {}, calibN: 0, calibSum: {}, values: {} };
+function resetBlendshapeState() { bsState.filters = {}; bsState.base = {}; bsState.calibN = 0; bsState.calibSum = {}; bsState.values = {}; }
+
+function processBlendshapes(categories, now) {
+    const calibrating = bsState.calibN < CALIB_FRAMES;
+    if (calibrating) bsState.calibN++;
+    for (const { categoryName: n, score } of categories) {
+        if (n === '_neutral') continue;
+        let v = score;
+        if (calibrating && CALIBRATE.test(n)) {
+            bsState.calibSum[n] = (bsState.calibSum[n] || 0) + v;
+            bsState.base[n] = Math.min(bsState.calibSum[n] / bsState.calibN, 0.6);
+        }
+        const b = bsState.base[n] || 0;
+        v = Math.min(1, Math.max(0, (v - b) / (1 - b)));
+        if (n.startsWith('eyeLook')) v = Math.max(0, (v - 0.06) / 0.94);   // small dead zone for gaze jitter
+        if (!bsState.filters[n]) bsState.filters[n] = new OneEuro(...filterParams(n));
+        bsState.values[n] = bsState.filters[n].filter(v, now);
+    }
+    const vals = bsState.values;
+    for (const m of faceRig.meshes) {
+        const d = m.morphTargetDictionary;
+        for (const n in vals) { const i = d[n]; if (i !== undefined) m.morphTargetInfluences[i] = vals[n]; }
+    }
+    // eyeballs follow the gaze values (the lids already react through the eyeLook shapes)
+    const g = n => vals[n] || 0, H = THREE.MathUtils.degToRad(30), V = THREE.MathUtils.degToRad(25);
+    const setEye = (k, yaw, pitch) => {
+        const e = faceRig.eyes[k]; if (!e) return;
+        _eyeQ.setFromEuler(_eyeE.set(pitch, yaw, 0, 'YXZ'));
+        e.quaternion.copy(_eyeQ).multiply(faceRig.eyeRest[k]);
+    };
+    setEye('L', (g('eyeLookInLeft') - g('eyeLookOutLeft')) * H, (g('eyeLookDownLeft') - g('eyeLookUpLeft')) * V);
+    setEye('R', (g('eyeLookOutRight') - g('eyeLookInRight')) * H, (g('eyeLookDownRight') - g('eyeLookUpRight')) * V);
+}
+const _eyeQ = new THREE.Quaternion(), _eyeE = new THREE.Euler();
 
 // ── Face tracking ─────────────────────────────────────────────────────────────
 let faceLandmarker = null;
@@ -2817,7 +2981,7 @@ function applyFacePose(matData) {
     e[4] *= -1; e[8]  *= -1;
     e[13]*= -1; e[14] *= -1;
     _mat.decompose(_pos, _q, _scl);
-    pivot.quaternion.copy(_q);
+    pivot.quaternion.slerp(_q, 0.5);   // light smoothing of head rotation
 }
 
 async function startTracking() {
@@ -2847,6 +3011,7 @@ async function startTracking() {
         await video.play();
 
         tracking = true;
+        resetBlendshapeState();   // re-learn the neutral face (look at the screen, relaxed, ~1.5 s)
         pivot.quaternion.identity();
         controls.reset();
         controls.enabled    = false;
@@ -2917,14 +3082,7 @@ renderer.setAnimationLoop(() => {
             applyFacePose(result.facialTransformationMatrixes[0].data);
         }
         if (result.faceBlendshapes?.length) {
-            pivot.traverse(child => {
-                if (child.isMesh && child.morphTargetDictionary) {
-                    result.faceBlendshapes[0].categories.forEach(({ categoryName, score }) => {
-                        const idx = child.morphTargetDictionary[categoryName];
-                        if (idx !== undefined) child.morphTargetInfluences[idx] = score;
-                    });
-                }
-            });
+            processBlendshapes(result.faceBlendshapes[0].categories, performance.now());
         }
     }
     controls.update();
@@ -2986,7 +3144,7 @@ renderer.toneMappingExposure = 1.1;
 
 const scene  = new THREE.Scene();
 scene.background = new THREE.Color(0x0d0d0d);
-const gCamera = new THREE.PerspectiveCamera(40, 1, 0.01, 100000);
+const gCamera = new THREE.PerspectiveCamera(40, 1, 5, 20000);
 
 scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 const gKey = new THREE.DirectionalLight(0xffe8d0, 1.4); gKey.position.set(1, 1.5, 2);  scene.add(gKey);
