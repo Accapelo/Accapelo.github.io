@@ -1236,8 +1236,7 @@
                        font-size:2.2rem; font-family:'Playfair Display',serif;
                        color:rgba(255,255,255,0.85); letter-spacing:0.05em;
                        pointer-events:none; z-index:6; display:none; }
-        #game-timer.urgent { color:#e05050; }
-        #game-result-overlay { position:absolute; inset:0; display:none; align-items:center;
+        #game-timer.urgent { color:#e05050; }        #game-result-overlay { position:absolute; inset:0; display:none; align-items:center;
                                justify-content:center; flex-direction:column; gap:8px;
                                background:rgba(0,0,0,0.55); z-index:8; }
         #game-result-overlay.show { display:flex; }
@@ -1618,7 +1617,7 @@
                         </div>
                         <div id="game-labels">
                             <span class="game-label">Target</span>
-                            <span class="game-label">You</span>
+                            <span class="game-label" id="game-you-label">You</span>
                         </div>
                         <div id="game-timer"></div>
                         <div id="game-result-overlay">
@@ -3099,22 +3098,150 @@ import { MeshoptDecoder }   from 'three/addons/libs/meshopt_decoder.module.js';
 
 const TOTAL_ROUNDS = 5;
 const ROUND_SECS   = 10;
-const GAME_SHAPES  = [
-    'jawOpen',        'jawForward',
-    'mouthSmileLeft', 'mouthSmileRight',
-    'mouthFrownLeft', 'mouthFrownRight',
-    'mouthFunnel',    'mouthPucker',
-    'mouthLeft',      'mouthRight',
-    'mouthShrugUpper','mouthShrugLower',
-    'eyeBlinkLeft',   'eyeBlinkRight',
-    'eyeWideLeft',    'eyeWideRight',
-    'eyeSquintLeft',  'eyeSquintRight',
-    'browDownLeft',   'browDownRight',
-    'browInnerUp',
-    'browOuterUpLeft','browOuterUpRight',
-    'cheekSquintLeft','cheekSquintRight',
-    'noseSneerLeft',  'noseSneerRight',
+
+// ── SCORING START ─────────────────────────────────────────────────────────────
+// Expressions: one mouth pose and/or one upper-face pose, so they never contradict
+const MOUTH_POSES = [
+    { name: 'Smile',       bs: { mouthSmileLeft: .7, mouthSmileRight: .7, cheekSquintLeft: .25, cheekSquintRight: .25 } },
+    { name: 'Big grin',    bs: { mouthSmileLeft: .85, mouthSmileRight: .85, cheekSquintLeft: .4, cheekSquintRight: .4, jawOpen: .2 } },
+    { name: 'Jaw drop',    bs: { jawOpen: .75 } },
+    { name: 'Frown',       bs: { mouthFrownLeft: .55, mouthFrownRight: .55, mouthShrugLower: .3 } },
+    { name: 'Kiss',        bs: { mouthPucker: .85 } },
+    { name: 'Ooh',         bs: { mouthFunnel: .6, jawOpen: .25 } },
+    { name: 'Smirk left',  bs: { mouthSmileLeft: .65, mouthLeft: .3 } },
+    { name: 'Smirk right', bs: { mouthSmileRight: .65, mouthRight: .3 } },
+    { name: 'Mouth left',  bs: { mouthLeft: .6 } },
+    { name: 'Mouth right', bs: { mouthRight: .6 } },
 ];
+const UPPER_POSES = [
+    { name: 'Surprised',     bs: { browInnerUp: .7, browOuterUpLeft: .55, browOuterUpRight: .55, eyeWideLeft: .45, eyeWideRight: .45 } },
+    { name: 'Angry',         bs: { browDownLeft: .65, browDownRight: .65, eyeSquintLeft: .35, eyeSquintRight: .35 } },
+    { name: 'Worried',       bs: { browInnerUp: .7 } },
+    { name: 'Eyes shut',     bs: { eyeBlinkLeft: .9, eyeBlinkRight: .9 } },
+    { name: 'Wink left',     bs: { eyeBlinkLeft: .9, cheekSquintLeft: .25 } },
+    { name: 'Wink right',    bs: { eyeBlinkRight: .9, cheekSquintRight: .25 } },
+    { name: 'Squint',        bs: { eyeSquintLeft: .6, eyeSquintRight: .6, browDownLeft: .3, browDownRight: .3 } },
+    { name: 'Sneer',         bs: { noseSneerLeft: .5, noseSneerRight: .5, browDownLeft: .3, browDownRight: .3 } },
+    { name: 'Brow up left',  bs: { browOuterUpLeft: .6, browInnerUp: .3 } },
+    { name: 'Brow up right', bs: { browOuterUpRight: .6, browInnerUp: .3 } },
+];
+// Every channel that is scored: what targets use, plus the ones idle faces drift on
+const SCORE_SHAPES = [
+    'jawOpen', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight',
+    'mouthFunnel', 'mouthPucker', 'mouthLeft', 'mouthRight', 'mouthShrugLower',
+    'eyeBlinkLeft', 'eyeBlinkRight', 'eyeWideLeft', 'eyeWideRight', 'eyeSquintLeft', 'eyeSquintRight',
+    'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+    'cheekSquintLeft', 'cheekSquintRight', 'noseSneerLeft', 'noseSneerRight',
+];
+
+function randomExpression() {
+    const r = Math.random();
+    const mouth = r < 0.8 ? MOUTH_POSES[Math.floor(Math.random() * MOUTH_POSES.length)] : null;
+    const upper = r > 0.4 || !mouth ? UPPER_POSES[Math.floor(Math.random() * UPPER_POSES.length)] : null;
+    const k = 0.8 + Math.random() * 0.35;   // vary the intensity a bit
+    const bs = Object.fromEntries(SCORE_SHAPES.map(n => [n, 0]));
+    for (const p of [mouth, upper]) if (p) for (const [n, v] of Object.entries(p.bs)) bs[n] = Math.max(bs[n], Math.min(0.95, v * k));
+    return { bs, name: [mouth?.name, upper?.name].filter(Boolean).join(' + ') };
+}
+
+// Score = how much of the "doing nothing" error the player removed. A relaxed face
+// scores 0, a perfect copy 1; pulling the wrong faces goes negative (clamped to 0).
+// How high the webcam tracker typically reads each channel at full effort. Player values
+// are divided by this, so subtle expressions (frown, sneer, mouth sideways) are as
+// reachable as big ones (jaw drop, smile).
+const REACH = {
+    jawOpen: .85, mouthSmileLeft: .9, mouthSmileRight: .9, mouthFrownLeft: .35, mouthFrownRight: .35,
+    mouthFunnel: .6, mouthPucker: .9, mouthLeft: .45, mouthRight: .45, mouthShrugLower: .45,
+    eyeBlinkLeft: .9, eyeBlinkRight: .9, eyeWideLeft: .35, eyeWideRight: .35, eyeSquintLeft: .55, eyeSquintRight: .55,
+    browDownLeft: .6, browDownRight: .6, browInnerUp: .8, browOuterUpLeft: .5, browOuterUpRight: .5,
+    cheekSquintLeft: .4, cheekSquintRight: .4, noseSneerLeft: .4, noseSneerRight: .4,
+};
+function normalize(p) {
+    const out = { ...p };
+    for (const n of SCORE_SHAPES) out[n] = Math.min(1, (p[n] || 0) / REACH[n]);
+    return out;
+}
+const SLACK      = 0.15;   // reaching 85% of a target counts as hitting it
+const TOL_OFF    = 0.15;   // relaxed channels may drift this much for free
+const TOL        = 0.10;   // differences this small are free (tracking noise)
+const OVERSHOOT  = 0.20;   // going a bit further than the target is forgiven
+const W_ACTIVE   = 1.0;    // channels the target uses
+const W_INACTIVE = 1.0;    // channels that should stay relaxed
+const HOLD_MS    = 500;    // a pose has to be held this long to count
+const HOLD_PCT   = 0.2;    // ...judged by its weaker frames, so a blink or twitch can't score
+const CURVE      = 1.0;    // points = 1000 * match^CURVE
+
+// Learns the player's resting face in the background, no calibration step needed: a
+// per-channel "floor" that drops quickly to the lowest (smoothed) value seen and only
+// creeps up slowly between rounds. It starts from typical resting values on the high
+// side, because a floor that is too high corrects itself within a second.
+const REST_DEFAULTS = {
+    eyeSquintLeft: .35, eyeSquintRight: .35, browDownLeft: .15, browDownRight: .15,
+    eyeBlinkLeft: .15, eyeBlinkRight: .15, browInnerUp: .1, mouthShrugUpper: .18, mouthShrugLower: .12,
+    cheekSquintLeft: .08, cheekSquintRight: .08, mouthFrownLeft: .05, mouthFrownRight: .05,
+    noseSneerLeft: .04, noseSneerRight: .04, mouthClose: .08, mouthPressLeft: .1, mouthPressRight: .1,
+    mouthRollLower: .05, mouthRollUpper: .05,
+};
+const REST_SMOOTH_MS = 500;     // smoothing before the floor, so blinks and noise dips don't drag it down
+const REST_FALL_MS   = 1000;    // how fast the floor drops to a lower resting value
+const REST_RISE_MS   = 20000;   // how slowly it creeps up (between rounds only)
+class RestTracker {
+    constructor() { this.smooth = {}; this.base = {}; this.t = null; }
+    update(raw, now, allowRise) {
+        const dt = this.t === null ? 33 : Math.min(200, now - this.t);
+        this.t = now;
+        const a = ms => 1 - Math.exp(-dt / ms);
+        for (const n in raw) {
+            const s = this.smooth[n] = this.smooth[n] === undefined ? raw[n] : this.smooth[n] + (raw[n] - this.smooth[n]) * a(REST_SMOOTH_MS);
+            let b = this.base[n] ?? (REST_DEFAULTS[n] ?? 0.03);
+            if (s < b) b += (s - b) * a(REST_FALL_MS);
+            else if (allowRise) b += (s - b) * a(REST_RISE_MS);
+            this.base[n] = Math.min(b, 0.6);
+        }
+        return this.base;
+    }
+}
+
+// Removes the player's resting face and rescales to 0..1
+function calibrate(raw, base) {
+    const out = {};
+    for (const n in raw) {
+        const b = base[n] || 0;
+        out[n] = Math.min(1, Math.max(0, (raw[n] - b) / (1 - b)));
+    }
+    return out;
+}
+
+function scoreFrame(target, p) {
+    let err = 0, idleErr = 0;
+    for (const n of SCORE_SHAPES) {
+        const t = target[n] || 0, v = p[n] || 0;
+        if (t > 0) {
+            const d = v < t ? Math.max(0, t - v - TOL - SLACK * t) : Math.max(0, v - t - OVERSHOOT);
+            err     += W_ACTIVE * d * d;
+            idleErr += W_ACTIVE * Math.max(0, t - TOL - SLACK * t) ** 2;
+        } else {
+            const d = Math.max(0, v - TOL_OFF);
+            err += W_INACTIVE * d * d;
+        }
+    }
+    return idleErr > 0 ? Math.max(0, 1 - err / idleErr) : 0;
+}
+
+// Collects calibrated frames over a round; the result is the best pose held for HOLD_MS
+class RoundScorer {
+    constructor(target) { this.target = target; this.buf = []; this.best = 0; this.live = 0; }
+    push(p, now) {
+        this.buf.push({ s: scoreFrame(this.target, p), now });
+        while (this.buf.length && now - this.buf[0].now > HOLD_MS) this.buf.shift();
+        const sorted = this.buf.map(f => f.s).sort((a, b) => a - b);
+        this.live = sorted[Math.floor(sorted.length * HOLD_PCT)];
+        if (now - this.buf[0].now >= HOLD_MS * 0.8) this.best = Math.max(this.best, this.live);
+        return this.live;
+    }
+    points() { return Math.round(1000 * Math.pow(this.best, CURVE)); }
+}
+// ── SCORING END ───────────────────────────────────────────────────────────────
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const gameCol      = document.getElementById('game-col');
@@ -3158,11 +3285,31 @@ const gLoader = new GLTFLoader();
 gLoader.setDRACOLoader(gDraco);
 gLoader.setMeshoptDecoder(MeshoptDecoder);
 
+// Same draw-order fix as the face viewer: eyes / mouth interior sit slightly behind the skin
+const BEHIND = ['Eye_web', 'Mouth_web', 'Teeth', 'LidInner', 'Gums'];
+function setupGameRig(root) {
+    const eyes = {}, eyeRest = {};
+    root.traverse(o => {
+        if (o.isMesh) {
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of mats) if (BEHIND.includes(m.name)) {
+                m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 4;
+            }
+        }
+        if (o.name === 'Eye_L' || o.name === 'Eye_R') {
+            const k = o.name.slice(-1);
+            eyes[k] = o; eyeRest[k] = o.quaternion.clone();
+        }
+    });
+    return { eyes, eyeRest };
+}
+
 function loadGameModel() {
     return new Promise((resolve, reject) => {
-        gLoader.load('base_rigged.glb',
+        gLoader.load('face_web.glb',
             (gltf) => {
                 const obj    = gltf.scene;
+                obj.userData.rig = setupGameRig(obj);
                 const size   = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
                 const maxDim = Math.max(size.x, size.y, size.z);
                 const scale  = 200 / maxDim;
@@ -3181,7 +3328,9 @@ function loadGameModel() {
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let pivotTarget = null, pivotPlayer = null;
-let targetBS = {}, lastPlayerBS = {};
+let targetBS = {}, targetName = '', lastPlayerBS = {};
+let restTracker = new RestTracker(), scorer = null;
+const youLabelEl = document.getElementById('game-you-label');
 let playing = false, roundNum = 0, totalScore = 0;
 let timerInterval = null, secondsLeft = 0;
 let gFaceLandmarker = null, gameTracking = false;
@@ -3212,28 +3361,38 @@ function applyBlendshapes(pivot, bsMap) {
 }
 
 function resetBlendshapes(pivot) {
+    if (!pivot) return;
     pivot.traverse(child => {
         if (!child.isMesh || !child.morphTargetInfluences) return;
         child.morphTargetInfluences.fill(0);
     });
+    setGaze(pivot, {});
 }
 
-function calcScore(playerBS) {
-    const sum = GAME_SHAPES.reduce((acc, n) => {
-        const match = 1 - Math.abs((targetBS[n] ?? 0) - (playerBS[n] ?? 0));
-        return acc + match * match;
-    }, 0);
-    return sum / GAME_SHAPES.length;
+// Eyeballs follow the eyeLook values (same mapping as the face viewer; the
+// Left/Right swap done for mirroring also mirrors the gaze correctly)
+const _gEyeQ = new THREE.Quaternion(), _gEyeE = new THREE.Euler();
+function setGaze(pivot, bs) {
+    const rig = pivot.children[0]?.userData.rig;
+    if (!rig) return;
+    const g = n => bs[n] || 0, H = THREE.MathUtils.degToRad(30), V = THREE.MathUtils.degToRad(25);
+    const set = (k, yaw, pitch) => {
+        const e = rig.eyes[k]; if (!e) return;
+        _gEyeQ.setFromEuler(_gEyeE.set(pitch, yaw, 0, 'YXZ'));
+        e.quaternion.copy(_gEyeQ).multiply(rig.eyeRest[k]);
+    };
+    set('L', (g('eyeLookInLeft') - g('eyeLookOutLeft')) * H, (g('eyeLookDownLeft') - g('eyeLookUpLeft')) * V);
+    set('R', (g('eyeLookOutRight') - g('eyeLookInRight')) * H, (g('eyeLookDownRight') - g('eyeLookUpRight')) * V);
 }
 
 function newExpression() {
-    const count  = 1 + Math.floor(Math.random() * 10);
-    const active = [...GAME_SHAPES].sort(() => Math.random() - 0.5).slice(0, count);
-    targetBS     = Object.fromEntries(GAME_SHAPES.map(n => [n, 0]));
-    active.forEach(n => { targetBS[n] = Math.random(); });
+    const expr = randomExpression();
+    targetBS   = expr.bs;
+    targetName = expr.name;
     resetBlendshapes(pivotTarget);
     applyBlendshapes(pivotTarget, targetBS);
 }
+
 
 // ── Game flow ─────────────────────────────────────────────────────────────────
 function updateTimerUI() {
@@ -3242,15 +3401,14 @@ function updateTimerUI() {
 }
 
 function updateRoundUI() {
-    gameRoundEl.textContent = `Round ${roundNum} of ${TOTAL_ROUNDS}`;
+    gameRoundEl.textContent = `Round ${roundNum} of ${TOTAL_ROUNDS} · ${targetName}`;
 }
 
 function startRound() {
     roundNum++;
-    updateRoundUI();
     newExpression();
-    resetBlendshapes(pivotPlayer);
-    pivotPlayer.quaternion.identity();
+    updateRoundUI();
+    scorer = new RoundScorer(targetBS);
     lastPlayerBS = {};
     gameResultEl.classList.remove('show');
     secondsLeft = ROUND_SECS;
@@ -3267,7 +3425,9 @@ function endRound() {
     clearInterval(timerInterval);
     timerInterval = null;
     gameTimerEl.style.display = 'none';
-    const roundScore = Math.round(calcScore(lastPlayerBS) * 1000);
+    const roundScore = scorer ? scorer.points() : 0;
+    scorer = null;
+    youLabelEl.textContent = 'You';
     totalScore += roundScore;
     gameResScore.textContent = roundScore;
     gameResultEl.classList.add('show');
@@ -3330,6 +3490,7 @@ async function startGame() {
         gameBtnLabel.textContent = 'Stop game';
         gameStartBtn.disabled    = false;
         gameCol.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        restTracker = new RestTracker();   // learns this player's resting face as they play
         startRound();
     } catch (err) {
         console.error('Game start error:', err);
@@ -3351,6 +3512,8 @@ function stopGame() {
     gameVideo.classList.remove('visible');
     gameTracking = false;
     playing      = false;
+    scorer       = null;
+    youLabelEl.textContent = 'You';
     gameTimerEl.style.display = 'none';
     gameResultEl.classList.remove('show');
     hideGameOver();
@@ -3432,14 +3595,24 @@ renderer.setAnimationLoop(() => {
         }
         if (result.faceBlendshapes?.length) {
             const cats = result.faceBlendshapes[0].categories;
-            lastPlayerBS = {};
+            const raw = {};
             cats.forEach(({ categoryName, score }) => {
                 let name = categoryName;
+                if (name === '_neutral') return;
                 if      (name.endsWith('Left'))  name = name.slice(0, -4) + 'Right';
                 else if (name.endsWith('Right')) name = name.slice(0, -5) + 'Left';
-                lastPlayerBS[name] = score;
+                raw[name] = score;
             });
+            const now = performance.now();
+            const base = restTracker.update(raw, now, !scorer);   // floor only rises between rounds
+            // same values drive the avatar and the score: if it looks like the target, it scores
+            lastPlayerBS = normalize(calibrate(raw, base));
             applyBlendshapes(pivotPlayer, lastPlayerBS);
+            setGaze(pivotPlayer, lastPlayerBS);
+            if (scorer) {
+                const live = scorer.push(lastPlayerBS, now);
+                youLabelEl.textContent = `You · ${Math.round(live * 100)}%`;
+            }
         }
     }
     renderer.render(scene, gCamera);
